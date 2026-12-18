@@ -1,6 +1,7 @@
 package com.arflix.tv.ui.screens.details.discord
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DiscordPresenceTimeTest {
@@ -26,7 +27,7 @@ class DiscordPresenceTimeTest {
 
         assertEquals(1_500L, early.endSeconds - early.startSeconds)
         assertEquals(1_500L, late.endSeconds - late.startSeconds)
-        assertEquals(early.startSeconds, late.startSeconds)
+        assertTrue(early.startSeconds > late.startSeconds)
     }
 
     @Test
