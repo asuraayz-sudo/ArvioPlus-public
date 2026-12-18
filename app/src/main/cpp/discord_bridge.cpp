@@ -172,7 +172,8 @@ Java_com_arflix_tv_ui_screens_details_discord_DiscordBridge_nativeUpdateActivity
         JNIEnv* env, jobject thiz,
         jstring detailsStr, jstring stateStr,
         jlong startTime, jlong endTime,
-        jstring largeImageStr, jstring largeTextStr) {
+        jstring largeImageStr, jstring largeTextStr,
+        jstring activityNameStr) {
     
     const char* detailsChars = detailsStr ? env->GetStringUTFChars(detailsStr, nullptr) : nullptr;
     std::string details = detailsChars ? detailsChars : "";
@@ -190,13 +191,21 @@ Java_com_arflix_tv_ui_screens_details_discord_DiscordBridge_nativeUpdateActivity
     std::string largeText = largeTextChars ? largeTextChars : "";
     if (largeTextChars) env->ReleaseStringUTFChars(largeTextStr, largeTextChars);
 
-    LOGI("nativeUpdateActivity: Details='%s', State='%s'", details.c_str(), state.c_str());
+    const char* activityNameChars = activityNameStr ? env->GetStringUTFChars(activityNameStr, nullptr) : nullptr;
+    std::string activityName = activityNameChars ? activityNameChars : "";
+    if (activityNameChars) env->ReleaseStringUTFChars(activityNameStr, activityNameChars);
+
+    LOGI("nativeUpdateActivity: Name='%s', Details='%s', State='%s'",
+         activityName.c_str(), details.c_str(), state.c_str());
 
 #if HAS_DISCORD_SDK
     std::lock_guard<std::recursive_mutex> lock(g_discordMutex);
     if (g_discordClient) {
         discordpp::Activity activity{};
         activity.SetType(discordpp::ActivityTypes::Watching);
+        if (!activityName.empty()) {
+            activity.SetName(activityName);
+        }
         if (!details.empty()) {
             activity.SetDetails(details);
         }

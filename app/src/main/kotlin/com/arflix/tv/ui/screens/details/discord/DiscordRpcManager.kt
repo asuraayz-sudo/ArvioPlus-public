@@ -24,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.abs
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -38,6 +39,65 @@ internal fun isValidDiscordMobileOAuthState(storedState: String?, callbackState:
         storedState.startsWith(DISCORD_MOBILE_OAUTH_STATE_PREFIX) &&
         callbackState == storedState
 
+internal data class DiscordPresenceTime(
+    val startSeconds: Long,
+    val endSeconds: Long
+)
+
+// Discord renders the progress bar from both timestamps: start = now - position,
+// end = start + duration. With only start it counts elapsed time and shows no
+// progress bar (and live streams without a duration keep that elapsed-only behavior).
+internal fun discordPresenceTime(nowMs: Long, progressMs: Long, durationMs: Long): DiscordPresenceTime {
+    val positionMs = progressMs.coerceAtLeast(0L)
+    val startSeconds = ((nowMs - positionMs) / 1_000L).coerceAtLeast(1L)
+    val durationSeconds = if (durationMs > 0L) ((durationMs + 999L) / 1_000L).coerceAtLeast(1L) else 0L
+    val endSeconds = if (durationSeconds > 0L) startSeconds + durationSeconds else 0L
+    return DiscordPresenceTime(startSeconds, endSeconds)
+}
+
+enum class DiscordActivityNameMode(val storageValue: String) {
+    DEFAULT("default"),
+    MEDIA("media"),
+    CUSTOM("custom");
+
+    companion object {
+        fun fromStorage(value: String?): DiscordActivityNameMode =
+            entries.firstOrNull { it.storageValue == value } ?: DEFAULT
+    }
+}
+
+internal const val DISCORD_ACTIVITY_NAME_MEDIA_PREFIX = "Assistindo "
+internal const val DISCORD_ACTIVITY_NAME_MAX_LENGTH = 128
+
+internal data class DiscordPresenceContent(
+    val activityName: String?,
+    val details: String?,
+    val state: String?
+)
+
+internal fun discordPresenceContent(
+    mode: DiscordActivityNameMode,
+    customName: String,
+    title: String,
+    episodeLabel: String
+): DiscordPresenceContent {
+    val mediaTitle = title.trim().ifBlank { "ARVIO" }
+    val episode = episodeLabel.trim().takeIf { it.isNotBlank() }
+    return when (mode) {
+        DiscordActivityNameMode.DEFAULT -> DiscordPresenceContent(null, mediaTitle, episode)
+        DiscordActivityNameMode.MEDIA -> DiscordPresenceContent(
+            activityName = DISCORD_ACTIVITY_NAME_MEDIA_PREFIX + mediaTitle,
+            details = episode,
+            state = null
+        )
+        DiscordActivityNameMode.CUSTOM -> DiscordPresenceContent(
+            activityName = customName.trim().take(DISCORD_ACTIVITY_NAME_MAX_LENGTH).ifBlank { "ARVIO" },
+            details = mediaTitle,
+            state = episode
+        )
+    }
+}
+
 object DiscordRpcManager {
     private const val TAG = "DiscordRpcManager"
     private const val PREFS_NAME = "discord_rpc_prefs"
@@ -47,8 +107,12 @@ object DiscordRpcManager {
     private const val KEY_CODE_VERIFIER = "code_verifier"
     private const val KEY_OAUTH_STATE = "oauth_state"
     private const val KEY_USERNAME = "username"
+    private const val KEY_ACTIVITY_NAME_MODE = "activity_name_mode"
+    private const val KEY_ACTIVITY_NAME_CUSTOM = "activity_name_custom"
     private const val REDIRECT_URI_WEB = "https://auth.arvio.tv/discord/callback"
     private const val TOKEN_REFRESH_MARGIN_MS = 60_000L
+    private const val PRESENCE_REFRESH_INTERVAL_MS = 15_000L
+    private const val PRESENCE_TIMESTAMP_TOLERANCE_SECONDS = 2L
 
     private val discordClientId: String
         get() = BuildConfig.DISCORD_APPLICATION_ID.trim()
@@ -61,6 +125,10 @@ object DiscordRpcManager {
     private var tokenRefreshJob: Job? = null
     private var disconnectTimeoutJob: Job? = null
     private var authPollingJob: Job? = null
+    private var lastPresenceKey: String? = null
+    private var lastPresenceStartSeconds = 0L
+    private var lastPresenceEndSeconds = 0L
+    private var lastPresenceSentAtMs = 0L
 
     private var initialized = false
     private var initializationJob: Job? = null
@@ -90,6 +158,12 @@ object DiscordRpcManager {
 
     private val _isAuthLoading = MutableStateFlow(false)
     val isAuthLoadingFlow: StateFlow<Boolean> = _isAuthLoading.asStateFlow()
+
+    private val _activityNameMode = MutableStateFlow(DiscordActivityNameMode.DEFAULT)
+    val activityNameModeFlow: StateFlow<DiscordActivityNameMode> = _activityNameMode.asStateFlow()
+
+    private val _activityNameCustom = MutableStateFlow("")
+    val activityNameCustomFlow: StateFlow<String> = _activityNameCustom.asStateFlow()
 
     private enum class ConnectionState {
         DISCONNECTED,
@@ -139,6 +213,7 @@ object DiscordRpcManager {
         if (initialized) return
         appContext = context.applicationContext
         initialized = true
+        loadActivityNameSettings()
 
         if (!BuildConfig.DISCORD_RICH_PRESENCE_AVAILABLE ||
             !discordClientId.matches(Regex("^\\d{17,20}$"))
@@ -462,6 +537,7 @@ object DiscordRpcManager {
         disconnectTimeoutJob?.cancel()
         lastUpdateJob?.cancel()
         reconnectJob?.cancel()
+        resetPresenceCache()
         connectionState = ConnectionState.DISCONNECTED
         if (isSupported) DiscordBridge.disconnect()
     }
@@ -536,20 +612,86 @@ object DiscordRpcManager {
             delay(350)
             if (connectionState != ConnectionState.CONNECTED) return@launch
             if (!isPlaying) {
-                DiscordBridge.clearActivity()
+                if (lastPresenceKey != null) {
+                    DiscordBridge.clearActivity()
+                    resetPresenceCache()
+                }
                 return@launch
             }
 
-            val startTime = if (progressMs >= 0) System.currentTimeMillis() - progressMs else 0L
-            DiscordBridge.updateActivity(
-                details = title,
-                state = subtitle.takeIf { it.isNotBlank() },
-                startTime = startTime / 1_000,
-                endTime = 0L,
-                largeImage = largeImage,
-                largeText = "ARVIO"
+            val nowMs = System.currentTimeMillis()
+            val presenceTime = discordPresenceTime(nowMs, progressMs, durationMs)
+            val content = discordPresenceContent(
+                mode = _activityNameMode.value,
+                customName = _activityNameCustom.value,
+                title = title,
+                episodeLabel = subtitle
             )
+            val presenceKey = listOf(
+                content.activityName.orEmpty(),
+                content.details.orEmpty(),
+                content.state.orEmpty(),
+                largeImage
+            ).joinToString("\u0000")
+            val unchanged = presenceKey == lastPresenceKey &&
+                abs(presenceTime.startSeconds - lastPresenceStartSeconds) <= PRESENCE_TIMESTAMP_TOLERANCE_SECONDS &&
+                abs(presenceTime.endSeconds - lastPresenceEndSeconds) <= PRESENCE_TIMESTAMP_TOLERANCE_SECONDS
+            if (unchanged && nowMs - lastPresenceSentAtMs < PRESENCE_REFRESH_INTERVAL_MS) {
+                return@launch
+            }
+
+            DiscordBridge.updateActivity(
+                details = content.details,
+                state = content.state,
+                startTime = presenceTime.startSeconds,
+                endTime = presenceTime.endSeconds,
+                largeImage = largeImage,
+                largeText = "ARVIO",
+                activityName = content.activityName
+            )
+            lastPresenceKey = presenceKey
+            lastPresenceStartSeconds = presenceTime.startSeconds
+            lastPresenceEndSeconds = presenceTime.endSeconds
+            lastPresenceSentAtMs = nowMs
         }
+    }
+
+    private fun resetPresenceCache() {
+        lastPresenceKey = null
+        lastPresenceStartSeconds = 0L
+        lastPresenceEndSeconds = 0L
+        lastPresenceSentAtMs = 0L
+    }
+
+    fun setActivityNameMode(mode: DiscordActivityNameMode) {
+        if (_activityNameMode.value == mode) return
+        _activityNameMode.value = mode
+        saveActivityNameSettings()
+    }
+
+    fun setActivityNameCustom(name: String) {
+        val cleaned = name.trim().take(DISCORD_ACTIVITY_NAME_MAX_LENGTH)
+        if (_activityNameCustom.value == cleaned) return
+        _activityNameCustom.value = cleaned
+        saveActivityNameSettings()
+    }
+
+    private fun loadActivityNameSettings() {
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        _activityNameMode.value = DiscordActivityNameMode.fromStorage(
+            prefs.getString(KEY_ACTIVITY_NAME_MODE, null)
+        )
+        _activityNameCustom.value = prefs.getString(KEY_ACTIVITY_NAME_CUSTOM, null).orEmpty()
+    }
+
+    private fun saveActivityNameSettings() {
+        if (!::appContext.isInitialized) return
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_ACTIVITY_NAME_MODE, _activityNameMode.value.storageValue)
+            .putString(KEY_ACTIVITY_NAME_CUSTOM, _activityNameCustom.value)
+            .apply()
+        resetPresenceCache()
     }
 
     private fun handlePauseTimeout(isPlaying: Boolean) {

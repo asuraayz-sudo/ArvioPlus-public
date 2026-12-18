@@ -880,6 +880,10 @@ fun SettingsScreen(
     var secondaryAudioPickerIndex by remember { mutableIntStateOf(0) }
     var showDnsProviderPicker by remember { mutableStateOf(false) }
     var dnsProviderPickerIndex by remember { mutableIntStateOf(0) }
+    var showDiscordActivityNamePicker by remember { mutableStateOf(false) }
+    var discordActivityNamePickerIndex by remember { mutableIntStateOf(0) }
+    var showDiscordActivityNameInput by remember { mutableStateOf(false) }
+    var discordActivityNameDraft by remember { mutableStateOf("") }
     var showContentLanguagePicker by remember { mutableStateOf(false) }
     var contentLanguagePickerIndex by remember { mutableIntStateOf(0) }
     var showUiModeWarningDialog by remember { mutableStateOf(false) }
@@ -960,7 +964,7 @@ fun SettingsScreen(
             "catalogs" -> uiState.catalogs.size + 2 // Add + Import + Built-in collections toggle + catalogs
             "stremio" -> stremioAddons.size + 2 // rows + refresh + community + add button
             "plugins" -> pluginsMaxIndex
-            "accounts" -> 22 // Includes About & Credits and device-local usage opt-in.
+            "accounts" -> 23 // Includes About & Credits and device-local usage opt-in.
             else -> 0
         }
     }
@@ -2022,6 +2026,7 @@ fun SettingsScreen(
                                         }
                                         "accounts" -> {
                                             when (contentFocusIndex) {
+                                                14 -> showDiscordActivityNamePicker = true
                                                 0 -> {
                                                     if (uiState.isLoggedIn) {
                                                         showCloudDisconnectConfirm = true
@@ -2092,9 +2097,9 @@ fun SettingsScreen(
                                                         }
                                                     }
                                                 }
-                                                14 -> viewModel.forceCloudSyncNow()
-                                                15 -> viewModel.forceTraktSync()
-                                                16 -> {
+                                                15 -> viewModel.forceCloudSyncNow()
+                                                16 -> viewModel.forceTraktSync()
+                                                17 -> {
                                                     val status = uiState.updateStatus
                                                     when {
                                                         // Also retries after Android's confirmation was cancelled.
@@ -2105,12 +2110,12 @@ fun SettingsScreen(
                                                         else -> viewModel.checkForAppUpdates(force = true, showNoUpdateFeedback = true)
                                                     }
                                                 }
-                                                17 -> viewModel.setQuietUpdateNotifications(!uiState.quietUpdateNotifications)
-                                                18 -> viewModel.setDiagnosticsSharingEnabled(!uiState.diagnosticsSharingEnabled)
-                                                19 -> openExternalUrl(context, PRIVACY_POLICY_URL)
-                                                20 -> openExternalUrl(context, ACCOUNT_DELETION_URL)
-                                                21 -> showCredits = true
-                                                22 -> viewModel.setUsageStatisticsEnabled(!uiState.usageStatisticsEnabled)
+                                                18 -> viewModel.setQuietUpdateNotifications(!uiState.quietUpdateNotifications)
+                                                19 -> viewModel.setDiagnosticsSharingEnabled(!uiState.diagnosticsSharingEnabled)
+                                                20 -> openExternalUrl(context, PRIVACY_POLICY_URL)
+                                                21 -> openExternalUrl(context, ACCOUNT_DELETION_URL)
+                                                22 -> showCredits = true
+                                                23 -> viewModel.setUsageStatisticsEnabled(!uiState.usageStatisticsEnabled)
                                             }
                                         }
                                         "plugins" -> {
@@ -2198,6 +2203,7 @@ fun SettingsScreen(
                 onBrowseCommunityAddonsClick = { showCommunityAddons = true },
                 openCustomUserAgentDialog = { showCustomUserAgentDialog = true },
                 onNavigateToTelegram = onNavigateToTelegramSettings,
+                onDiscordActivityNameClick = { showDiscordActivityNamePicker = true },
                 onDisconnectCloud = { showCloudDisconnectConfirm = true },
                 onDisconnectTrakt = { showTraktDisconnectConfirm = true }
             )
@@ -2870,7 +2876,8 @@ fun SettingsScreen(
                             onOpenCredits = { showCredits = true },
                             onOpenDataDeletion = { openExternalUrl(context, ACCOUNT_DELETION_URL) },
                             onNavigateToTelegram = onNavigateToTelegramSettings,
-                            onNavigateToUsenet = onNavigateToUsenetSettings
+                            onNavigateToUsenet = onNavigateToUsenetSettings,
+                            onDiscordActivityNameClick = { showDiscordActivityNamePicker = true }
                         )
                     }
                   }
@@ -3568,6 +3575,70 @@ fun SettingsScreen(
                     viewModel.setDnsProvider(it)
                 },
                 onDismiss = { showDnsProviderPicker = false }
+            )
+        }
+
+        if (showDiscordActivityNamePicker) {
+            val discordActivityNameMode by com.arflix.tv.ui.screens.details.discord.DiscordRpcManager.activityNameModeFlow.collectAsStateWithLifecycle(
+                initialValue = com.arflix.tv.ui.screens.details.discord.DiscordActivityNameMode.DEFAULT
+            )
+            val discordActivityNameCustom by com.arflix.tv.ui.screens.details.discord.DiscordRpcManager.activityNameCustomFlow.collectAsStateWithLifecycle(
+                initialValue = ""
+            )
+            val activityNameOptions = listOf(
+                stringResource(R.string.discord_activity_name_default),
+                stringResource(R.string.discord_activity_name_media),
+                stringResource(R.string.discord_activity_name_custom)
+            )
+            SubtitlePickerModal(
+                title = stringResource(R.string.discord_activity_name_setting),
+                options = activityNameOptions,
+                selected = when (discordActivityNameMode) {
+                    com.arflix.tv.ui.screens.details.discord.DiscordActivityNameMode.DEFAULT -> activityNameOptions[0]
+                    com.arflix.tv.ui.screens.details.discord.DiscordActivityNameMode.MEDIA -> activityNameOptions[1]
+                    com.arflix.tv.ui.screens.details.discord.DiscordActivityNameMode.CUSTOM -> activityNameOptions[2]
+                },
+                focusedIndex = discordActivityNamePickerIndex,
+                onFocusChange = { discordActivityNamePickerIndex = it },
+                onSelect = { choice ->
+                    showDiscordActivityNamePicker = false
+                    when (choice) {
+                        activityNameOptions[0] -> com.arflix.tv.ui.screens.details.discord.DiscordRpcManager.setActivityNameMode(
+                            com.arflix.tv.ui.screens.details.discord.DiscordActivityNameMode.DEFAULT
+                        )
+                        activityNameOptions[1] -> com.arflix.tv.ui.screens.details.discord.DiscordRpcManager.setActivityNameMode(
+                            com.arflix.tv.ui.screens.details.discord.DiscordActivityNameMode.MEDIA
+                        )
+                        activityNameOptions[2] -> {
+                            discordActivityNameDraft = discordActivityNameCustom
+                            showDiscordActivityNameInput = true
+                        }
+                    }
+                },
+                onDismiss = { showDiscordActivityNamePicker = false }
+            )
+        }
+
+        if (showDiscordActivityNameInput) {
+            InputModal(
+                title = stringResource(R.string.discord_activity_name_custom_title),
+                supportingText = stringResource(R.string.discord_activity_name_setting_desc),
+                fields = listOf(
+                    InputField(
+                        label = stringResource(R.string.discord_activity_name_custom_label),
+                        value = discordActivityNameDraft,
+                        placeholder = stringResource(R.string.discord_activity_name_custom_placeholder),
+                        onValueChange = { discordActivityNameDraft = it }
+                    )
+                ),
+                onConfirm = {
+                    com.arflix.tv.ui.screens.details.discord.DiscordRpcManager.setActivityNameCustom(discordActivityNameDraft)
+                    com.arflix.tv.ui.screens.details.discord.DiscordRpcManager.setActivityNameMode(
+                        com.arflix.tv.ui.screens.details.discord.DiscordActivityNameMode.CUSTOM
+                    )
+                    showDiscordActivityNameInput = false
+                },
+                onDismiss = { showDiscordActivityNameInput = false }
             )
         }
 
@@ -5042,6 +5113,7 @@ private fun MobileSettingsLayout(
     onBrowseCommunityAddonsClick: () -> Unit,
     openCustomUserAgentDialog: () -> Unit = {},
     onNavigateToTelegram: () -> Unit = {},
+    onDiscordActivityNameClick: () -> Unit = {},
     onDisconnectCloud: () -> Unit = {},
     onDisconnectTrakt: () -> Unit = {}
 ) {
@@ -5527,6 +5599,28 @@ private fun MobileSettingsMainPage(
                             com.arflix.tv.ui.screens.details.discord.DiscordRpcManager.login(context)
                         }
                     }
+                )
+                val discordActivityNameMode by com.arflix.tv.ui.screens.details.discord.DiscordRpcManager.activityNameModeFlow.collectAsStateWithLifecycle(
+                    initialValue = com.arflix.tv.ui.screens.details.discord.DiscordActivityNameMode.DEFAULT
+                )
+                val discordActivityNameCustom by com.arflix.tv.ui.screens.details.discord.DiscordRpcManager.activityNameCustomFlow.collectAsStateWithLifecycle(
+                    initialValue = ""
+                )
+                MobileSettingsRow(
+                    iconRes = R.drawable.ic_discord,
+                    title = stringResource(R.string.discord_activity_name_setting),
+                    subtitle = stringResource(R.string.discord_activity_name_setting_desc),
+                    value = when (discordActivityNameMode) {
+                        com.arflix.tv.ui.screens.details.discord.DiscordActivityNameMode.DEFAULT ->
+                            stringResource(R.string.discord_activity_name_default)
+                        com.arflix.tv.ui.screens.details.discord.DiscordActivityNameMode.MEDIA ->
+                            stringResource(R.string.discord_activity_name_media_short)
+                        com.arflix.tv.ui.screens.details.discord.DiscordActivityNameMode.CUSTOM ->
+                            discordActivityNameCustom.ifBlank { "ARVIO" }
+                    },
+                    enabled = isDiscordSupported,
+                    isFocused = false,
+                    onClick = onDiscordActivityNameClick
                 )
                 MobileSettingsRow(
                     icon = Icons.Default.SystemUpdate,
@@ -7446,15 +7540,16 @@ private fun tvSettingsFocusedHelp(section: String, focusedIndex: Int): TvSetting
             11 -> TvSettingsHelp("Telegram", stringResource(R.string.settings_telegram_desc))
             12 -> TvSettingsHelp(stringResource(R.string.usenet_title), stringResource(R.string.usenet_settings_desc))
             13 -> TvSettingsHelp("Discord RPC", stringResource(R.string.discord_rpc_help_desc))
-            14 -> TvSettingsHelp(stringResource(R.string.force_cloud_sync), stringResource(R.string.settings_help_force_sync_desc))
-            15 -> TvSettingsHelp(stringResource(R.string.settings_force_trakt_sync), stringResource(R.string.settings_force_trakt_sync_desc))
-            16 -> TvSettingsHelp(stringResource(R.string.settings_help_app_updates), stringResource(R.string.settings_help_app_updates_desc))
-            17 -> TvSettingsHelp(stringResource(R.string.settings_quiet_update_notifications), stringResource(R.string.settings_quiet_update_notifications_desc))
-            18 -> TvSettingsHelp(stringResource(R.string.settings_diagnostics_sharing), stringResource(R.string.settings_diagnostics_sharing_desc))
-            19 -> TvSettingsHelp(stringResource(R.string.settings_privacy_policy), stringResource(R.string.settings_privacy_policy_desc))
-            20 -> TvSettingsHelp(stringResource(R.string.settings_account_data_deletion), stringResource(R.string.settings_account_data_deletion_desc))
-            21 -> TvSettingsHelp(stringResource(R.string.about_credits), stringResource(R.string.about_credits_description))
-            22 -> TvSettingsHelp(stringResource(R.string.settings_usage_statistics), stringResource(R.string.settings_usage_statistics_desc))
+            14 -> TvSettingsHelp(stringResource(R.string.discord_activity_name_setting), stringResource(R.string.discord_activity_name_setting_desc))
+            15 -> TvSettingsHelp(stringResource(R.string.force_cloud_sync), stringResource(R.string.settings_help_force_sync_desc))
+            16 -> TvSettingsHelp(stringResource(R.string.settings_force_trakt_sync), stringResource(R.string.settings_force_trakt_sync_desc))
+            17 -> TvSettingsHelp(stringResource(R.string.settings_help_app_updates), stringResource(R.string.settings_help_app_updates_desc))
+            18 -> TvSettingsHelp(stringResource(R.string.settings_quiet_update_notifications), stringResource(R.string.settings_quiet_update_notifications_desc))
+            19 -> TvSettingsHelp(stringResource(R.string.settings_diagnostics_sharing), stringResource(R.string.settings_diagnostics_sharing_desc))
+            20 -> TvSettingsHelp(stringResource(R.string.settings_privacy_policy), stringResource(R.string.settings_privacy_policy_desc))
+            21 -> TvSettingsHelp(stringResource(R.string.settings_account_data_deletion), stringResource(R.string.settings_account_data_deletion_desc))
+            22 -> TvSettingsHelp(stringResource(R.string.about_credits), stringResource(R.string.about_credits_description))
+            23 -> TvSettingsHelp(stringResource(R.string.settings_usage_statistics), stringResource(R.string.settings_usage_statistics_desc))
             else -> TvSettingsHelp(stringResource(R.string.settings_help_account_data), stringResource(R.string.settings_help_account_data_desc))
         }
         else -> TvSettingsHelp(stringResource(R.string.settings_help_setting), stringResource(R.string.settings_help_setting_desc))
@@ -11258,9 +11353,16 @@ private fun AccountsSettings(
     onOpenDataDeletion: () -> Unit,
     onOpenCredits: () -> Unit,
     onNavigateToTelegram: () -> Unit = {},
-    onNavigateToUsenet: () -> Unit = {}
+    onNavigateToUsenet: () -> Unit = {},
+    onDiscordActivityNameClick: () -> Unit = {}
 ) {
     Column {
+        val discordActivityNameMode by com.arflix.tv.ui.screens.details.discord.DiscordRpcManager.activityNameModeFlow.collectAsStateWithLifecycle(
+            initialValue = com.arflix.tv.ui.screens.details.discord.DiscordActivityNameMode.DEFAULT
+        )
+        val discordActivityNameCustom by com.arflix.tv.ui.screens.details.discord.DiscordRpcManager.activityNameCustomFlow.collectAsStateWithLifecycle(
+            initialValue = ""
+        )
         if (LocalDeviceType.current.isTouchDevice()) {
             Text(
                 text = stringResource(R.string.accounts),
@@ -11501,6 +11603,24 @@ private fun AccountsSettings(
         Spacer(modifier = Modifier.height(16.dp))
 
         SettingsActionRow(
+            title = stringResource(R.string.discord_activity_name_setting),
+            description = when (discordActivityNameMode) {
+                com.arflix.tv.ui.screens.details.discord.DiscordActivityNameMode.DEFAULT ->
+                    stringResource(R.string.discord_activity_name_default)
+                com.arflix.tv.ui.screens.details.discord.DiscordActivityNameMode.MEDIA ->
+                    stringResource(R.string.discord_activity_name_media)
+                com.arflix.tv.ui.screens.details.discord.DiscordActivityNameMode.CUSTOM ->
+                    discordActivityNameCustom.ifBlank { "ARVIO" }
+            },
+            actionLabel = stringResource(R.string.settings_change),
+            isFocused = focusedIndex == 14,
+            onClick = onDiscordActivityNameClick,
+            modifier = Modifier.settingsFocusSlot(14)
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        SettingsActionRow(
             title = stringResource(R.string.force_cloud_sync),
             description = if (isForceCloudSyncing) {
                 stringResource(R.string.settings_sync_local_cloud_now)
@@ -11512,9 +11632,9 @@ private fun AccountsSettings(
                 stringResource(R.string.settings_signin_to_force_sync)
             },
             actionLabel = if (isForceCloudSyncing) stringResource(R.string.settings_badge_syncing) else stringResource(R.string.settings_badge_sync),
-            isFocused = focusedIndex == 14,
+            isFocused = focusedIndex == 15,
             onClick = { if (!isForceCloudSyncing) onForceCloudSync() },
-            modifier = Modifier.settingsFocusSlot(14)
+            modifier = Modifier.settingsFocusSlot(15)
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -11527,9 +11647,9 @@ private fun AccountsSettings(
                 stringResource(R.string.settings_force_trakt_sync_desc)
             },
             actionLabel = if (trackingUiState.isSyncing) stringResource(R.string.settings_badge_syncing) else stringResource(R.string.settings_badge_sync),
-            isFocused = focusedIndex == 15,
+            isFocused = focusedIndex == 16,
             onClick = { if (!trackingUiState.isSyncing) onForceTraktSync() },
-            modifier = Modifier.settingsFocusSlot(15)
+            modifier = Modifier.settingsFocusSlot(16)
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -11557,11 +11677,11 @@ private fun AccountsSettings(
                 updateStatus is com.arflix.tv.updater.UpdateStatus.UpdateAvailable -> stringResource(R.string.settings_badge_update)
                 else -> stringResource(R.string.settings_badge_check)
             },
-            isFocused = focusedIndex == 16,
+            isFocused = focusedIndex == 17,
             onClick = {
                 if (updateStatus is com.arflix.tv.updater.UpdateStatus.ReadyToInstall) onInstallUpdate() else onCheckUpdates()
             },
-            modifier = Modifier.settingsFocusSlot(16)
+            modifier = Modifier.settingsFocusSlot(17)
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -11570,9 +11690,9 @@ private fun AccountsSettings(
             title = stringResource(R.string.settings_quiet_update_notifications),
             subtitle = stringResource(R.string.settings_quiet_update_notifications_desc),
             isEnabled = quietUpdateNotifications,
-            isFocused = focusedIndex == 17,
+            isFocused = focusedIndex == 18,
             onToggle = onQuietUpdateNotificationsToggle,
-            modifier = Modifier.settingsFocusSlot(17)
+            modifier = Modifier.settingsFocusSlot(18)
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -11581,9 +11701,9 @@ private fun AccountsSettings(
             title = stringResource(R.string.settings_diagnostics_sharing),
             subtitle = stringResource(R.string.settings_diagnostics_sharing_desc),
             isEnabled = diagnosticsSharingEnabled,
-            isFocused = focusedIndex == 18,
+            isFocused = focusedIndex == 19,
             onToggle = onDiagnosticsSharingToggle,
-            modifier = Modifier.settingsFocusSlot(18)
+            modifier = Modifier.settingsFocusSlot(19)
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -11592,9 +11712,9 @@ private fun AccountsSettings(
             title = stringResource(R.string.settings_privacy_policy),
             description = stringResource(R.string.settings_privacy_policy_desc),
             actionLabel = stringResource(R.string.settings_badge_open),
-            isFocused = focusedIndex == 19,
+            isFocused = focusedIndex == 20,
             onClick = onOpenPrivacy,
-            modifier = Modifier.settingsFocusSlot(19)
+            modifier = Modifier.settingsFocusSlot(20)
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -11603,27 +11723,27 @@ private fun AccountsSettings(
             title = stringResource(R.string.settings_account_data_deletion),
             description = stringResource(R.string.settings_account_data_deletion_desc),
             actionLabel = stringResource(R.string.settings_badge_open),
-            isFocused = focusedIndex == 20,
+            isFocused = focusedIndex == 21,
             onClick = onOpenDataDeletion,
-            modifier = Modifier.settingsFocusSlot(20)
+            modifier = Modifier.settingsFocusSlot(21)
         )
         Spacer(modifier = Modifier.height(16.dp))
         SettingsActionRow(
             title = stringResource(R.string.about_credits),
             description = stringResource(R.string.about_credits_description),
             actionLabel = stringResource(R.string.settings_badge_open),
-            isFocused = focusedIndex == 21,
+            isFocused = focusedIndex == 22,
             onClick = onOpenCredits,
-            modifier = Modifier.settingsFocusSlot(21)
+            modifier = Modifier.settingsFocusSlot(22)
         )
         Spacer(modifier = Modifier.height(16.dp))
         SettingsToggleRow(
             title = stringResource(R.string.settings_usage_statistics),
             subtitle = stringResource(R.string.settings_usage_statistics_desc),
             isEnabled = usageStatisticsEnabled,
-            isFocused = focusedIndex == 22,
+            isFocused = focusedIndex == 23,
             onToggle = onUsageStatisticsToggle,
-            modifier = Modifier.settingsFocusSlot(22)
+            modifier = Modifier.settingsFocusSlot(23)
         )
     }
 }

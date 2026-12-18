@@ -55,11 +55,12 @@ object DiscordBridge {
         startTime: Long,
         endTime: Long,
         largeImage: String?,
-        largeText: String?
+        largeText: String?,
+        activityName: String? = null
     ) {
         if (!isAvailable) return
         try {
-            nativeUpdateActivity(details, state, startTime, endTime, largeImage, largeText)
+            nativeUpdateActivity(details, state, startTime, endTime, largeImage, largeText, activityName)
         } catch (e: UnsatisfiedLinkError) {
             Log.e(TAG, "nativeUpdateActivity not linked: ${e.message}")
         }
@@ -105,7 +106,8 @@ object DiscordBridge {
         startTime: Long,
         endTime: Long,
         largeImage: String?,
-        largeText: String?
+        largeText: String?,
+        activityName: String?
     )
 
     @JvmStatic
