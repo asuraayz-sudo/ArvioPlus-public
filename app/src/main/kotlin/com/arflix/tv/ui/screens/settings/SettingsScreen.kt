@@ -5273,7 +5273,8 @@ private fun MobileSettingsLayout(
                 openAudioLanguagePicker = openAudioLanguagePicker,
                 openSecondaryAudioPicker = openSecondaryAudioPicker,
                 onSwitchProfile = onSwitchProfile,
-                onNavigateToTelegram = onNavigateToTelegram
+                onNavigateToTelegram = onNavigateToTelegram,
+                onDiscordActivityNameClick = onDiscordActivityNameClick
             )
         }
 
@@ -5423,7 +5424,8 @@ private fun MobileSettingsMainPage(
     openAudioLanguagePicker: () -> Unit,
     openSecondaryAudioPicker: () -> Unit,
     onSwitchProfile: () -> Unit,
-    onNavigateToTelegram: () -> Unit = {}
+    onNavigateToTelegram: () -> Unit = {},
+    onDiscordActivityNameClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showCredits by remember { mutableStateOf(false) }
